@@ -1037,23 +1037,6 @@
     "url": "https://k-arena.com/schedule/?y=2026&m=12"
   },
   {
-    "id": "bump-marinemesse",
-    "city": "fukuoka",
-    "start": "2026-12-12",
-    "end": "2026-12-13",
-    "venue": {
-      "ja": "マリンメッセ福岡",
-      "en": "Marine Messe Fukuoka"
-    },
-    "title": {
-      "ja": "BUMP OF CHICKEN TOUR 2026-2027 Ratio Clavis",
-      "en": "BUMP OF CHICKEN Tour 2026-2027 Ratio Clavis"
-    },
-    "category": "live",
-    "scale": 1,
-    "url": "https://live-events.a-jp.org/soko/plc/71.html"
-  },
-  {
     "id": "hsj-paypay",
     "city": "fukuoka",
     "start": "2026-12-12",
