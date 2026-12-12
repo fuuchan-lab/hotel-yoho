@@ -23,8 +23,11 @@ export const ja = {
   'notice.driveNotGranted': 'Google ドライブへのアクセスが許可されていません。ログインの確認画面で、ドライブの項目にチェックを入れてください。',
   'notice.driveApiOff': 'Google ドライブの API が有効になっていません。',
   'notice.dismissHint': '（押すと閉じます）',
+  // Google ドライブを待っている間の砂時計の文言
+  'loading.connect': 'Google ドライブに接続しています…',
+  'loading.prefs': 'Google ドライブから読み込んでいます。この画面のままお待ちください…',
   'sync.local': 'この端末に保存しています。',
-  'sync.syncing': 'Google ドライブと同期中…',
+  'sync.syncing': 'Google ドライブと同期しています…',
   'sync.synced': 'Google ドライブと同期しました。',
   'sync.error': 'Google ドライブに保存できませんでした。この端末には保存しています。',
 
@@ -271,6 +274,8 @@ export const en: Record<MessageKey, string> = {
   'notice.driveNotGranted': 'Access to Google Drive was not granted. Check the Drive item on the consent screen.',
   'notice.driveApiOff': 'The Google Drive API is not enabled.',
   'notice.dismissHint': '(tap to close)',
+  'loading.connect': 'Connecting to Google Drive…',
+  'loading.prefs': 'Loading from Google Drive. Please stay on this screen…',
   'sync.local': 'Saved on this device.',
   'sync.syncing': 'Syncing with Google Drive…',
   'sync.synced': 'Synced with Google Drive.',

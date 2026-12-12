@@ -123,7 +123,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header auth={auth} syncing={prefs.status === 'syncing'} onAccount={() => openTab('settings')} onHome={goHome} />
+      <Header auth={auth} syncing={prefs.status === 'syncing'} loading={prefs.loading} onAccount={() => openTab('settings')} onHome={goHome} />
 
       {tab === 'map' && (
         <MapPage

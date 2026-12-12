@@ -232,6 +232,38 @@ p {
   cursor: default;
 }
 
+/* Google ドライブを待っている間の表示: 砂時計が回る（LeadLog と同じ形） */
+.loading-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+  font-weight: 600;
+}
+
+.hourglass {
+  display: inline-block;
+  font-size: 1.2rem;
+  animation: hourglass-turn 1.6s ease-in-out infinite;
+}
+
+@keyframes hourglass-turn {
+  0%,
+  40% {
+    transform: rotate(0deg);
+  }
+  90%,
+  100% {
+    transform: rotate(180deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hourglass {
+    animation: none;
+  }
+}
+
 /* iOS Safari は16px未満の入力欄にフォーカスすると画面が拡大されるため16pxにする */
 input[type='text'],
 input[type='date'],

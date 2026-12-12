@@ -39,7 +39,17 @@ export function SettingsPage({ auth, prefs, data, access, theme, onTheme, onLang
           <>
             <p>{auth.account.email ?? auth.account.name}</p>
             <p className="muted small">{t('account.storage', { folder: driveConfig.folderName })}</p>
-            <p className={prefs.status === 'error' ? 'error small' : 'muted small'}>
+            {/* ドライブと同期している間は、砂時計を付ける */}
+            <p
+              className={prefs.status === 'error' ? 'error small' : prefs.status === 'syncing' ? 'muted small loading-banner' : 'muted small'}
+              role="status"
+              aria-live="polite"
+            >
+              {prefs.status === 'syncing' && (
+                <span className="hourglass" aria-hidden="true">
+                  ⏳
+                </span>
+              )}
               {t(`sync.${prefs.status}`)}
               {prefs.status === 'error' && prefs.error ? ` (${prefs.error})` : ''}
             </p>

@@ -6,13 +6,15 @@ import { GoogleLogo } from './GoogleLogo.tsx'
 interface Props {
   auth: GoogleAuth
   syncing: boolean
+  /** ログイン直後に、ドライブから設定・ウォッチリストを読み込んでいる間 */
+  loading: boolean
   onAccount: () => void
   /** 左上のアイコン・アプリ名: ホーム（予報地図・今日）に戻る */
   onHome: () => void
 }
 
 /** アプリ名と Google ログインボタン（LeadLog と同じ形）。ログイン中に押すと設定のアカウントへ */
-export function Header({ auth, syncing, onAccount, onHome }: Props) {
+export function Header({ auth, syncing, loading, onAccount, onHome }: Props) {
   const { t } = useI18n()
   const { account, connecting, login } = auth
   const online = useOnline()
@@ -45,6 +47,16 @@ export function Header({ auth, syncing, onAccount, onHome }: Props) {
           <span className={`google-text${account && !connecting ? ' connected' : ''}`}>{label}</span>
         </button>
       </header>
+
+      {/* Google ドライブを待っている間は、砂時計と何をしているかを出す（成功・失敗のどちらでも消える） */}
+      {(connecting || (account && loading)) && (
+        <p className="banner banner-info loading-banner" role="status" aria-live="polite">
+          <span className="hourglass" aria-hidden="true">
+            ⏳
+          </span>
+          {connecting ? t('loading.connect') : t('loading.prefs')}
+        </p>
+      )}
 
       {auth.notice && (
         <p
