@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useAdsOff } from '../adsOff.ts'
 import { ADSENSE_CLIENT, ADSENSE_SLOT, adsEnabled, loadAdsense } from '../ads.ts'
 
 declare global {
@@ -9,7 +10,8 @@ declare global {
 
 /** Web 版だけの広告（Google AdSense）。Android アプリの中や、未設定の時は何も出さない */
 export function AdBanner() {
-  const enabled = adsEnabled()
+  const adsOff = useAdsOff()
+  const enabled = adsEnabled() && !adsOff
   const ref = useRef<HTMLModElement>(null)
   useEffect(() => {
     if (!enabled) return
