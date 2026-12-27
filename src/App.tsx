@@ -36,7 +36,8 @@ function useToday(): Ymd {
 export default function App() {
   const today = useToday()
   const auth = useGoogleAuth()
-  const prefs = usePrefs(auth.account)
+  // トークンの取り直しを待つ間は、ドライブとの同期をしない（端末の設定だけで動く）
+  const prefs = usePrefs(auth.needsReauth ? null : auth.account)
   // 楽天トラベルの実データを、だれのキーで見るか（お試し・自分のキー・推定だけ）
   const loggedIn = auth.account !== null
   const { rakuten, trialStart } = prefs.prefs
