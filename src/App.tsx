@@ -218,6 +218,7 @@ export default function App() {
       {doc && <DocFrame page={doc.page} hash={doc.hash} onClose={() => setDoc(null)} />}
 
       <BottomDock tab={tab} onTab={openTab} watchAlert={watchAlert} />
+      <div data-appver />
     </div>
   )
 }
