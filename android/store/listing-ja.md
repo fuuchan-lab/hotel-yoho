@@ -6,7 +6,7 @@ Play Console にそのまま貼り付けて使います。
 - アプリ名（30文字まで）: ホテル予報 Hotel Forecast
 - パッケージ名: net.doitmyself.hotelyoho
 - カテゴリ: 旅行＆地域
-- 連絡先メール: hirai.youandme@gmail.com
+- 連絡先メール: support@doitmyself.net
 - プライバシーポリシーのURL: https://hotel-yoho.doitmyself.net/privacy.html
 - ウェブサイト: https://hotel-yoho.doitmyself.net/
 
