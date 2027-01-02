@@ -1,6 +1,6 @@
 /**
  * 利用者の設定・ウォッチリスト（お気に入りの都市・ウォッチする日・印を付けたイベント）。端末（localStorage）に保存し、ログイン中は Google ドライブの HotelYoho/prefs.json にも保存して、
- * 同じアカウントの端末で共通にする（新しく変えたほうを残す）。
+ * 同じアカウントの端末で共通にする（別々の端末で変えたものは、前に同期した時の内容と比べて両方を残す）。
  */
 import { isCityId, type CityId } from './cities.ts'
 import type { Lang } from './i18n/context.ts'
@@ -102,25 +102,148 @@ export function normalizePrefs(raw: unknown): Prefs {
   }
 }
 
-/** 端末とドライブの、新しいほうを残す */
-export function newerPrefs(local: Prefs, remote: Prefs): Prefs {
-  return remote.updatedAt > local.updatedAt ? remote : local
+/** 変えた時刻を除いて、同じ内容か（どちらも normalizePrefs を通したもの） */
+export function samePrefs(a: Prefs, b: Prefs): boolean {
+  const body = (p: Prefs) =>
+    JSON.stringify([
+      p.favorites,
+      p.homeCity,
+      p.trips.map((t) => [t.id, t.city, t.checkin, t.nights, t.note, t.seen]),
+      p.starred,
+      p.lang,
+      p.theme,
+      p.rakuten && [p.rakuten.appId, p.rakuten.accessKey],
+      p.trialStart,
+    ])
+  return body(a) === body(b)
 }
+
+/** 並びの合わせ込み: 片方だけで足したものは足し、片方だけで消したものは消す */
+function mergeList<T>(base: T[], local: T[], remote: T[], keyOf: (v: T) => string): T[] {
+  const inBase = new Set(base.map(keyOf))
+  const inLocal = new Set(local.map(keyOf))
+  const inRemote = new Set(remote.map(keyOf))
+  return [
+    ...remote.filter((v) => inLocal.has(keyOf(v)) || !inBase.has(keyOf(v))),
+    ...local.filter((v) => !inRemote.has(keyOf(v)) && !inBase.has(keyOf(v))),
+  ]
+}
+
+/**
+ * 端末とドライブの両方で変わっていても、どちらの変更も残るように合わせる。
+ * base は前に同期した時の内容。null（初めて合わせる時）なら、一覧は両方のものをすべて残し、ほかは新しいほうの選んだ値を使う
+ */
+export function mergePrefs(base: Prefs | null, local: Prefs, remote: Prefs): Prefs {
+  const b = base ?? EMPTY_PREFS
+  const newer = remote.updatedAt > local.updatedAt ? remote : local
+  const older = newer === local ? remote : local
+  const pick = <K extends 'homeCity' | 'lang' | 'theme' | 'rakuten'>(k: K): Prefs[K] => {
+    const same = (x: Prefs, y: Prefs) => JSON.stringify(x[k]) === JSON.stringify(y[k])
+    return same(newer, b) ? older[k] : newer[k]
+  }
+  const baseTrips = new Map(b.trips.map((t) => [t.id, t]))
+  const localTrips = new Map(local.trips.map((t) => [t.id, t]))
+  // 同じ日を両方の端末で ★ にした時は、1 つにまとめる（2 つ残ると、★ を外しても片方が残るため）
+  const plan = (t: Trip) => `${t.city}|${t.checkin}|${t.nights}|${t.note}`
+  const added = new Set(remote.trips.filter((t) => !localTrips.has(t.id)).map(plan))
+  const trips = mergeList(
+    b.trips,
+    local.trips.filter((t) => baseTrips.has(t.id) || remote.trips.some((r) => r.id === t.id) || !added.has(plan(t))),
+    remote.trips,
+    (t) => t.id,
+  ).map((t) => {
+    const mine = localTrips.get(t.id)
+    const before = baseTrips.get(t.id)
+    return mine && (!before || mine.seen !== before.seen) ? mine : t
+  })
+  const starts = [local.trialStart, remote.trialStart].filter((v) => v !== null)
+  const merged: Prefs = {
+    favorites: mergeList(b.favorites, local.favorites, remote.favorites, String),
+    homeCity: pick('homeCity'),
+    trips,
+    starred: mergeList(b.starred, local.starred, remote.starred, String),
+    lang: pick('lang'),
+    theme: pick('theme'),
+    rakuten: pick('rakuten'),
+    trialStart: starts.length > 0 ? Math.min(...starts) : null,
+    updatedAt: 0,
+  }
+  // ドライブと同じ内容なら、時刻もドライブに合わせる。違えば、どちらよりも古くならないようにする
+  merged.updatedAt = samePrefs(merged, remote) ? remote.updatedAt : Math.max(local.updatedAt, remote.updatedAt + 1)
+  return merged
+}
+
+/** 前に同期した時の内容と、そのアカウント（分からない時は null） */
+export interface SyncBase {
+  account: string | null
+  prefs: Prefs
+}
+
+/**
+ * ドライブの prefs.json（なければ null）と端末の設定から、両方に残す内容を決める。
+ * legacy: この仕組みの前の版で、ログインして使っていた端末か（base がなくても、ドライブと同期していた）
+ */
+export function reconcilePrefs(local: Prefs, remote: Prefs | null, base: SyncBase | null, account: string | null, legacy = false): Prefs {
+  // 別のアカウントに切り替えた: 前のアカウントのもの（楽天のキーなど）は持ち込まず、その後に変えた分だけを足す
+  if (base && base.account !== null && account !== null && base.account !== account) {
+    const next = mergePrefs(base.prefs, { ...local, trialStart: null }, remote ?? EMPTY_PREFS)
+    return remote ? next : { ...next, lang: local.lang, theme: local.theme, updatedAt: local.updatedAt }
+  }
+  if (!remote) return local
+  if (!base && legacy && remote.updatedAt >= local.updatedAt) return remote
+  return mergePrefs(base?.prefs ?? null, local, remote)
+}
+
+/** この画面が最後に読み書きした、端末の保存の中身。違っていれば、別のタブで変えたもの */
+let lastRaw: string | null = null
 
 export function loadLocalPrefs(): Prefs {
   try {
-    const raw = localStorage.getItem(PREFS_KEY)
-    return normalizePrefs(raw ? JSON.parse(raw) : null)
+    lastRaw = localStorage.getItem(PREFS_KEY)
+    return normalizePrefs(lastRaw ? JSON.parse(lastRaw) : null)
   } catch {
     return { ...EMPTY_PREFS }
   }
 }
 
+/** 別のタブで変えられていれば、その内容。変わっていなければ null */
+export function changedElsewhere(): Prefs | null {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY)
+    return raw === null || raw === lastRaw ? null : loadLocalPrefs()
+  } catch {
+    return null
+  }
+}
+
 export function saveLocalPrefs(prefs: Prefs) {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+    const raw = JSON.stringify(prefs)
+    localStorage.setItem(PREFS_KEY, raw)
+    lastRaw = raw
   } catch {
     // 保存できなくても、その回は使える
+  }
+}
+
+const BASE_KEY = 'hotelyoho-prefs-base'
+
+export function loadSyncBase(): SyncBase | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(BASE_KEY) ?? 'null') as { account?: unknown; prefs?: unknown } | null
+    return v && typeof v.prefs === 'object' && v.prefs !== null
+      ? { account: typeof v.account === 'string' ? v.account : null, prefs: normalizePrefs(v.prefs) }
+      : null
+  } catch {
+    return null
+  }
+}
+
+export function saveSyncBase(base: SyncBase) {
+  try {
+    localStorage.setItem(BASE_KEY, JSON.stringify(base))
+  } catch {
+    // 保存できなければ、次は初めて合わせる時と同じ扱いになる（消えることはない）
   }
 }
 

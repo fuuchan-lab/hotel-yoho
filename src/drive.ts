@@ -85,8 +85,25 @@ export function restoreStoredToken(): boolean {
   }
 }
 
+/** 手元のトークンが、まだ使えるはずか（無駄なログイン画面を出さずに、ドライブを読みに行けるか） */
+export function hasFreshToken(): boolean {
+  if (!accessToken) return false
+  try {
+    const expiresAt = (JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null') as { expiresAt?: number } | null)?.expiresAt
+    return typeof expiresAt === 'number' && expiresAt > Date.now() + 30_000
+  } catch {
+    return false
+  }
+}
+
+/** フォルダーを覚えたものを捨てる（ログインし直した時は、別のアカウントのことがあるため） */
+export function forgetFolder() {
+  folderIdCache = null
+}
+
 export function clearToken() {
   accessToken = null
+  folderIdCache = null
   try {
     localStorage.removeItem(TOKEN_KEY)
   } catch {
@@ -98,7 +115,18 @@ function isGisLoaded(): boolean {
   return typeof google !== 'undefined' && !!google.accounts?.oauth2
 }
 
+/** 電波がない時に開くと、index.html の Google のスクリプトは読み込めないまま残る。ネットが戻った後に、もう一度読み込む */
+function reloadGis() {
+  if (document.readyState !== 'complete' || navigator.onLine === false) return
+  const s = document.createElement('script')
+  s.async = true
+  s.src = 'https://accounts.google.com/gsi/client'
+  s.onload = s.onerror = () => s.remove()
+  document.head.appendChild(s)
+}
+
 function waitForGis(timeoutMs = 5000): Promise<void> {
+  reloadGis()
   return new Promise((resolve, reject) => {
     const start = Date.now()
     const tick = () => {
@@ -161,12 +189,17 @@ function requestToken(interactive: boolean, promptOverride: string | null): Prom
 }
 
 async function driveFetch(url: string, init: RequestInit = {}, allowRetry = true): Promise<Response> {
+  // トークンがない（ログアウトした後・電波なしで開いた時）なら送らない。ここでログイン画面を出すこともしない
+  const token = accessToken
+  if (!token) throw new Error('login_required')
   const res = await fetch(url, {
     ...init,
-    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${accessToken}` },
+    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
   })
   if (res.status === 401 && allowRetry) {
-    await getAccessToken(false)
+    if (!accessToken) throw new Error('login_required')
+    // 別のタブで取り直したトークンがあれば、それを使う
+    if (!restoreStoredToken() || accessToken === token) await getAccessToken(false)
     return driveFetch(url, init, false)
   }
   if (!res.ok) throw new Error(`drive-request-failed-${res.status}${await errorReason(res)}`)
@@ -238,6 +271,8 @@ export async function ensureFolder(): Promise<string> {
 }
 
 export interface UserInfo {
+  /** Google アカウントの番号（アカウントを切り替えたことの判定に使う） */
+  id: string | null
   email: string | null
   name: string | null
   picture: string | null
@@ -246,11 +281,11 @@ export interface UserInfo {
 export async function fetchUserInfo(): Promise<UserInfo> {
   try {
     const res = await driveFetch('https://www.googleapis.com/oauth2/v2/userinfo')
-    const data = (await res.json()) as { email?: string; name?: string; picture?: string }
+    const data = (await res.json()) as { id?: string; email?: string; name?: string; picture?: string }
     void checkAdsAllowlist(driveFetch, data.email) // 広告を出さない人なら、広告を消す
-    return { email: data.email ?? null, name: data.name ?? null, picture: data.picture ?? null }
+    return { id: data.id ?? null, email: data.email ?? null, name: data.name ?? null, picture: data.picture ?? null }
   } catch {
-    return { email: null, name: null, picture: null }
+    return { id: null, email: null, name: null, picture: null }
   }
 }
 
@@ -258,7 +293,6 @@ export async function fetchUserInfo(): Promise<UserInfo> {
 export function signOutDrive() {
   const token = accessToken
   setSession(false)
-  folderIdCache = null
   clearToken()
   if (token && typeof google !== 'undefined' && google.accounts?.oauth2) {
     google.accounts.oauth2.revoke(token, () => {})
@@ -267,46 +301,28 @@ export function signOutDrive() {
 
 export interface DriveFile {
   id: string
-  name: string
   modifiedTime: string
-  createdTime: string
 }
 
 /**
- * 指定した親フォルダーの中に、名前のフォルダーを探す。無ければ作る。
- * 書き出したファイルを、1つのフォルダーにまとめるのに使う
+ * フォルダーの中の、その名前のファイル（作った順）。
+ * 同じ名前のファイルが 2 つできていても、全端末が同じもの（いちばん古いもの）を使えるように並べる
  */
-export async function ensureSubfolder(parentId: string, name: string): Promise<string> {
-  const q = encodeURIComponent(
-    `name='${escapeQuery(name)}' and mimeType='application/vnd.google-apps.folder' and '${parentId}' in parents and trashed=false`,
+export async function findFiles(folderId: string, name: string): Promise<DriveFile[]> {
+  const q = encodeURIComponent(`name='${escapeQuery(name)}' and '${folderId}' in parents and trashed=false`)
+  const res = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,modifiedTime)&orderBy=createdTime&spaces=drive`,
   )
-  const list = await driveFetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&orderBy=createdTime&spaces=drive`,
-  )
-  const { files } = (await list.json()) as { files?: { id: string }[] }
-  if (files && files.length > 0) return files[0].id
-  const created = await driveFetch('https://www.googleapis.com/drive/v3/files?fields=id', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: [parentId] }),
-  })
-  return ((await created.json()) as { id: string }).id
+  return ((await res.json()) as { files?: DriveFile[] }).files ?? []
 }
 
-/** フォルダー内のファイルを全件取得する */
-export async function listFolderFiles(folderId: string): Promise<DriveFile[]> {
-  const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`)
-  const files: DriveFile[] = []
-  let pageToken = ''
-  do {
-    const url =
-      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=nextPageToken,files(id,name,modifiedTime,createdTime)` +
-      `&pageSize=1000&spaces=drive${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`
-    const data = (await (await driveFetch(url)).json()) as { files?: DriveFile[]; nextPageToken?: string }
-    files.push(...(data.files ?? []))
-    pageToken = data.nextPageToken ?? ''
-  } while (pageToken)
-  return files
+/** ゴミ箱に移す（30 日間は、利用者がドライブで元に戻せる） */
+export async function trashFile(fileId: string) {
+  await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?fields=id`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trashed: true }),
+  })
 }
 
 export async function downloadText(fileId: string): Promise<string> {
@@ -322,7 +338,7 @@ export interface UploadParams {
   parentId: string
 }
 
-export async function uploadFile({ id, name, mimeType, blob, parentId }: UploadParams): Promise<{ id: string; modifiedTime: string }> {
+export async function uploadFile({ id, name, mimeType, blob, parentId }: UploadParams): Promise<DriveFile> {
   const metadata = id ? { name } : { name, parents: [parentId] }
   const boundary = `hotelyoho-${Date.now()}`
   const body = new Blob([
@@ -338,13 +354,5 @@ export async function uploadFile({ id, name, mimeType, blob, parentId }: UploadP
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body,
   })
-  return (await res.json()) as { id: string; modifiedTime: string }
-}
-
-export async function deleteFile(fileId: string) {
-  await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, { method: 'DELETE' })
-}
-
-export async function downloadBlob(fileId: string): Promise<Blob> {
-  return (await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`)).blob()
+  return (await res.json()) as DriveFile
 }

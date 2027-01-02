@@ -54,10 +54,10 @@ export function SettingsPage({ auth, prefs, data, access, theme, onTheme, onLang
               {prefs.status === 'error' && prefs.error ? ` (${prefs.error})` : ''}
             </p>
             <div className="row gap wrap">
-              <button type="button" className="secondary" onClick={() => void auth.switchAccount()}>
+              <button type="button" className="secondary" data-no-reauth onClick={() => void auth.switchAccount()}>
                 {t('account.switch')}
               </button>
-              <button type="button" className="danger-btn" onClick={auth.signOut}>
+              <button type="button" className="danger-btn" data-no-reauth onClick={auth.signOut}>
                 {t('account.signOut')}
               </button>
             </div>
