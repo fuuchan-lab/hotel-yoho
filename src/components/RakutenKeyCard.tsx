@@ -4,7 +4,7 @@ import { addDays, todayJst } from '../dates.ts'
 import type { ForecastData } from '../hooks/useForecastData.ts'
 import type { PrefsState } from '../hooks/usePrefs.ts'
 import { useI18n } from '../i18n/useI18n.ts'
-import { clearOwn, fetchOwn } from '../ownData.ts'
+import { fetchOwn } from '../ownData.ts'
 
 interface Props {
   prefs: PrefsState
@@ -43,7 +43,7 @@ export function RakutenKeyCard({ prefs, access, data, onLogin, onHelp }: Props) 
 
   const remove = () => {
     prefs.update((p) => ({ ...p, rakuten: null }))
-    clearOwn()
+    data.forgetOwn()
     setAppId('')
     setAccessKey('')
     setTest({ state: 'idle' })

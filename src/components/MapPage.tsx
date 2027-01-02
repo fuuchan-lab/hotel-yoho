@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TRIAL_DAYS, type Access } from '../access.ts'
 import { BIG_CITIES, CITIES, cityById, citiesIn, type CityId } from '../cities.ts'
 import { dateRange, type Ymd } from '../dates.ts'
@@ -7,15 +7,38 @@ import { formatDate } from '../format.ts'
 import { holidayName } from '../holidays.ts'
 import type { ForecastData } from '../hooks/useForecastData.ts'
 import { useI18n } from '../i18n/useI18n.ts'
+import { lazyRetry } from '../lazyRetry.ts'
 import type { Prefs } from '../prefs.ts'
 import { CityPicker } from './CityPicker.tsx'
 import { DateStrip } from './DateStrip.tsx'
 import { Face } from './Face.tsx'
 import { Figures, Reasons } from './ForecastDetail.tsx'
+import type { MapView } from './JapanMap.tsx'
 import { Legend } from './Legend.tsx'
 
 // 地図のライブラリ（MapLibre）は大きいので分けて読み込み、日付の帯・一覧を先に出す
-const JapanMap = lazy(() => import('./JapanMap.tsx').then((m) => ({ default: m.JapanMap })))
+const JapanMap = lazyRetry(() => import('./JapanMap.tsx').then((m) => m.JapanMap))
+
+/** 画面がこれより長く隠れていたら、地図（WebGL とタイルの画像）を手放す。戻った時に同じ位置で作り直す */
+const MAP_RELEASE_MS = 2 * 60_000
+
+function useLongHidden(ms: number): boolean {
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onChange = () => {
+      clearTimeout(timer)
+      if (document.visibilityState === 'hidden') timer = setTimeout(() => setHidden(true), ms)
+      else setHidden(false)
+    }
+    document.addEventListener('visibilitychange', onChange)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onChange)
+    }
+  }, [ms])
+  return hidden
+}
 
 interface Props {
   data: ForecastData
@@ -37,6 +60,8 @@ export function MapPage({ data, today, date, onDate, onCity, prefs, stripCity, o
   const { forecast, request } = data
   // 地図を拡大している間は、沖縄の枠を隠す（地図のじゃまになるため。那覇は地図を動かせば本来の位置にある）
   const [zoomed, setZoomed] = useState(false)
+  const released = useLongHidden(MAP_RELEASE_MS)
+  const view = useRef<MapView | null>(null)
   // 自分のキーの時: 選んだ日の、大都市・お気に入り・選んだ都市の地方を楽天に問い合わせる。都市を選んでいれば、その 1 週間も
   const favorites = prefs.favorites
   useEffect(() => {
@@ -108,7 +133,11 @@ export function MapPage({ data, today, date, onDate, onCity, prefs, stripCity, o
       </h2>
       <div className="map-card">
         <Suspense fallback={<div className="japan-map" />}>
-          <JapanMap forecasts={forecasts} onCity={onCity} moodLabel={moodLabel} selected={stripCity} onZoomed={setZoomed} />
+          {released ? (
+            <div className="japan-map" />
+          ) : (
+            <JapanMap forecasts={forecasts} onCity={onCity} moodLabel={moodLabel} selected={stripCity} onZoomed={setZoomed} view={view} />
+          )}
         </Suspense>
         {naha && !zoomed && (
           // 天気予報の地図と同じく、沖縄は左下の囲みに出す（地図を動かせば本来の位置にも顔がある）

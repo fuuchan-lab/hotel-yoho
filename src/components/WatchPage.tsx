@@ -34,11 +34,13 @@ interface Props {
 export function WatchPage({ data, prefs, account, today, draft, onDraftUsed, onLogin, onCity }: Props) {
   const { t, lang } = useI18n()
   const p = prefs.prefs
-  const [changes] = useState<Record<string, Change>>(() => {
+  // イベントを読み込む前の予報とは比べない（イベントの分だけ「改善」と出て、見た顔も書き換わってしまうため）
+  const [changes, setChanges] = useState<Record<string, Change> | null>(null)
+  if (changes === null && data.eventsReady) {
     const out: Record<string, Change> = {}
     for (const trip of p.trips) out[trip.id] = changeOf(trip.seen, worstMood(trip, today, data.forecast))
-    return out
-  })
+    setChanges(out)
+  }
   const [formOpen, setFormOpen] = useState(draft !== null)
   const [city, setCity] = useState<CityId>(draft?.city ?? p.homeCity ?? 'tokyo')
   const [checkin, setCheckin] = useState<Ymd>(draft?.checkin ?? today)
@@ -47,10 +49,9 @@ export function WatchPage({ data, prefs, account, today, draft, onDraftUsed, onL
 
   // 見たので「見た顔」を更新する（変わっていなければ保存しない）
   useEffect(() => {
-    const next = markSeen(prefs.prefs, today, data.forecast)
-    if (next !== prefs.prefs) prefs.update(() => next)
+    if (data.eventsReady) prefs.update((cur) => markSeen(cur, today, data.forecast))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.forecast, today])
+  }, [data.forecast, data.eventsReady, today])
 
   const last = addDays(today, HORIZON_DAYS - 1)
   const trips = [...p.trips].sort((a, b) => a.checkin.localeCompare(b.checkin))
@@ -77,7 +78,7 @@ export function WatchPage({ data, prefs, account, today, draft, onDraftUsed, onL
   const tripCard = (trip: Trip) => {
     const c = cityById(trip.city)!
     const now = worstMood(trip, today, data.forecast)
-    const change = changes[trip.id] ?? null
+    const change = changes?.[trip.id] ?? null
     const isPast = addDays(trip.checkin, trip.nights) <= today
     return (
       <li key={trip.id} className={`watch-item${isPast ? ' past' : ''}`}>

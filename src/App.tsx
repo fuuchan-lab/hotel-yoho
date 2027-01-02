@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { accessOf } from './access.ts'
 import type { CityId } from './cities.ts'
 import { addDays, HORIZON_DAYS, todayJst, type Ymd } from './dates.ts'
@@ -14,21 +14,30 @@ import { useGoogleAuth } from './hooks/useGoogleAuth.ts'
 import { usePrefs } from './hooks/usePrefs.ts'
 import { useI18n } from './i18n/useI18n.ts'
 import type { Lang } from './i18n/context.ts'
+import { lazyRetry } from './lazyRetry.ts'
 import { applyTheme, loadTheme, saveTheme, type ThemePreference } from './theme.ts'
 import { needsAttention } from './watch.ts'
 
 // 最初に開く予報地図のほかの画面は、開いた時に読み込む（起動を速くするため。オフライン用には PWA が先に保存しておく）
-const CalendarPage = lazy(() => import('./components/CalendarPage.tsx').then((m) => ({ default: m.CalendarPage })))
-const EventsPage = lazy(() => import('./components/EventsPage.tsx').then((m) => ({ default: m.EventsPage })))
-const WatchPage = lazy(() => import('./components/WatchPage.tsx').then((m) => ({ default: m.WatchPage })))
-const SettingsPage = lazy(() => import('./components/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage })))
+const CalendarPage = lazyRetry(() => import('./components/CalendarPage.tsx').then((m) => m.CalendarPage))
+const EventsPage = lazyRetry(() => import('./components/EventsPage.tsx').then((m) => m.EventsPage))
+const WatchPage = lazyRetry(() => import('./components/WatchPage.tsx').then((m) => m.WatchPage))
+const SettingsPage = lazyRetry(() => import('./components/SettingsPage.tsx').then((m) => m.SettingsPage))
 
 /** 日付が変わったら（開いたまま日をまたいだ時）、今日を更新する */
 function useToday(): Ymd {
   const [today, setToday] = useState(() => todayJst())
   useEffect(() => {
-    const id = setInterval(() => setToday(todayJst()), 60_000)
-    return () => clearInterval(id)
+    const sync = () => {
+      if (document.visibilityState === 'visible') setToday(todayJst())
+    }
+    const id = setInterval(sync, 60_000)
+    // 裏に回っている間はタイマーが止まるので、戻った時にすぐ確かめる（前の日の予報を出さない）
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', sync)
+    }
   }, [])
   return today
 }
@@ -53,7 +62,9 @@ export default function App() {
   const [sheetCity, setSheetCity] = useState<CityId | null>(null)
   /** 予報地図の日付の帯に出す都市（null = 全国平均） */
   const [stripCity, setStripCity] = useState<CityId | null>(null)
-  const [calCity, setCalCity] = useState<CityId>(prefs.prefs.homeCity ?? 'tokyo')
+  /** カレンダーの都市。まだ選んでいなければ、設定の「最初に開く都市」（ログインしてから届くこともある） */
+  const [pickedCalCity, setCalCity] = useState<CityId | null>(null)
+  const calCity = pickedCalCity ?? prefs.prefs.homeCity ?? 'tokyo'
   const [calDate, setCalDate] = useState<Ymd>(today)
   const [draft, setDraft] = useState<WatchDraft | null>(null)
   const [theme, setTheme] = useState<ThemePreference>(loadTheme)
@@ -120,7 +131,9 @@ export default function App() {
     openTab('map')
   }, [today, openTab])
 
-  const watchAlert = useMemo(() => needsAttention(prefs.prefs, today, data.forecast), [prefs.prefs, data, today])
+  // イベントを読み込むまでは、予報が定まらないので知らせない
+  const { forecast, eventsReady } = data
+  const watchAlert = useMemo(() => eventsReady && needsAttention(prefs.prefs, today, forecast), [prefs.prefs, forecast, eventsReady, today])
 
   return (
     <div className="app">

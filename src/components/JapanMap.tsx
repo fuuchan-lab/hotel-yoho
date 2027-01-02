@@ -2,7 +2,7 @@ import * as maplibregl from 'maplibre-gl'
 import type { ExpressionSpecification, GeoJSONSourceSpecification, StyleSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import { cityById, type City, type CityId } from '../cities.ts'
 import { faceSvg } from '../face.ts'
 import type { DayForecast } from '../forecast.ts'
@@ -19,6 +19,13 @@ interface Props {
   selected?: CityId | null
   /** 最初の全国表示から拡大したか（変わった時だけ呼ぶ）。沖縄の枠を、拡大した時に隠すのに使う */
   onZoomed?: (zoomed: boolean) => void
+  /** 長く隠れていて地図を手放す時に、見ていた位置をここに残し、作り直した時に戻す（MapPage.tsx） */
+  view?: RefObject<MapView | null>
+}
+
+export interface MapView {
+  center: LngLat
+  zoom: number
 }
 
 type LngLat = [number, number]
@@ -311,7 +318,7 @@ function layoutPins(pins: Iterable<PinEntry>, zoom: number, selected: CityId | n
 }
 
 /** 全国地図に、各都市の予報の顔を出す。顔を押すと onCity */
-export function JapanMap({ forecasts, onCity, moodLabel, selected = null, onZoomed }: Props) {
+export function JapanMap({ forecasts, onCity, moodLabel, selected = null, onZoomed, view }: Props) {
   const { lang, t } = useI18n()
   const holder = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -372,9 +379,18 @@ export function JapanMap({ forecasts, onCity, moodLabel, selected = null, onZoom
       })
     })
 
+    // 長く隠れて手放した後なら、見ていた位置に戻す
+    const back = view?.current
+    if (back) map.jumpTo(back)
+
+    // 範囲と路線は、地図の準備（タイルの読み込み）を待たずに、同時に取りに行く
+    const getArea = fetch('./data/area.json').then((r) => r.json() as Promise<AreaFeature>)
+    const getRail = fetch('./data/rail.json').then((r) => r.json() as Promise<RailData>)
+    // 失敗は下の catch で出す（load の前に失敗しても、未処理のエラーにしない）
+    getArea.catch(() => {})
+    getRail.catch(() => {})
     map.on('load', () => {
-      fetch('./data/area.json')
-        .then((r) => r.json() as Promise<AreaFeature>)
+      getArea
         .then((area) => {
           if (mapRef.current !== map) return
           map.addSource('mask', { type: 'geojson', data: maskOf(area) })
@@ -394,7 +410,7 @@ export function JapanMap({ forecasts, onCity, moodLabel, selected = null, onZoom
             },
           })
           applyMapTheme(map)
-          return fetch('./data/rail.json').then((r) => r.json() as Promise<RailData>)
+          return getRail
         })
         .then((rail) => {
           if (mapRef.current !== map || !rail) return
@@ -416,11 +432,13 @@ export function JapanMap({ forecasts, onCity, moodLabel, selected = null, onZoom
     return () => {
       observer.disconnect()
       media?.removeEventListener('change', onMedia)
+      cancelAnimationFrame(frame)
+      if (view) view.current = { center: map.getCenter().toArray(), zoom: map.getZoom() }
       map.remove()
       mapRef.current = null
       markerMap.clear()
     }
-  }, [])
+  }, [view])
 
   // 顔の中身（予報・言語・選んだ都市が変わった時だけ）
   useEffect(() => {
