@@ -23,6 +23,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      includeManifestIcons: false,
       includeAssets: ['favicon.ico', 'favicon-16.png', 'favicon-32.png', 'apple-touch-icon.png'],
       manifest: {
         name: 'ホテル予報 Hotel Forecast',
@@ -46,6 +47,8 @@ export default defineConfig({
       workbox: {
         // 地図の描画の部品（maplibre-gl-worker の .mjs）も先に保存する（オフラインや Android アプリで地図を出すため）
         globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,webmanifest}'],
+        // ホーム画面に登録する時にだけ端末が読む大きなアイコン（約 590KB）は、先に保存しない
+        globIgnores: ['**/icon-512.png', '**/icon-maskable-512.png', '**/icon.svg'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         // help.html・privacy.html はアプリ（SPA）ではない単独のページ。指定しないと、オフライン対応の仕組みがアプリの画面を返してしまう
         navigateFallbackDenylist: [/\/(help|privacy)\.html(\?.*)?$/, /\/\.well-known\//],
@@ -55,7 +58,7 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'map-tiles',
-              expiration: { maxEntries: 3000, maxAgeSeconds: 30 * 24 * 60 * 60 },
+              expiration: { maxEntries: 3000, maxAgeSeconds: 30 * 24 * 60 * 60, purgeOnQuotaError: true },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

@@ -124,8 +124,17 @@ export interface CityBaseline {
   vacant: number | null
 }
 
+/** 基準は都市の観測ごとに 1 回だけ求める（日付ごとに求め直すと、3 か月分の並べ替えを 92 回繰り返すことになる） */
+const baselineCache = new WeakMap<CityData, CityBaseline>()
+
 export function cityBaseline(data: CityData | undefined): CityBaseline {
   if (!data) return { price: null, vacant: null }
+  let base = baselineCache.get(data)
+  if (!base) baselineCache.set(data, (base = computeBaseline(data)))
+  return base
+}
+
+function computeBaseline(data: CityData): CityBaseline {
   const obs = Object.values(data.days)
   const prices = obs.map((o) => o.p).filter((p): p is number => typeof p === 'number' && p > 0)
   const vacants = obs.map((o) => o.v).filter((v) => Number.isFinite(v))
@@ -236,6 +245,11 @@ function isOff(date: Ymd): boolean {
   return isDayOff(date) || (m === 12 && d >= 29) || (m === 1 && d <= 3)
 }
 
+/** 都市の性格（3 通り）と夜ごとに覚えておく（61 都市で同じ計算を繰り返さない） */
+const nightFactorsCache = new Map<string, { adj: number; reasons: Reason[] }>()
+/** 覚える数の上限（予報の範囲 92 日 × 3 に余裕を見たもの） */
+const NIGHT_FACTORS_MAX = 1000
+
 /** その日から続く休みの日数（その日が休みでなければ 0） */
 function offRun(date: Ymd): number {
   let n = 0
@@ -248,8 +262,18 @@ function offRun(date: Ymd): number {
 }
 
 /** 曜日・祝日・連休の要因。date にチェックインして、翌朝も休みの夜がいちばん混む */
-function nightFactors(city: City, night: Ymd): { adj: number; reasons: Reason[] } {
-  const a = NIGHT_ADJ[city.kind]
+function nightFactors(kind: City['kind'], night: Ymd): { adj: number; reasons: Reason[] } {
+  const key = `${kind}|${night}`
+  let f = nightFactorsCache.get(key)
+  if (!f) {
+    if (nightFactorsCache.size >= NIGHT_FACTORS_MAX) nightFactorsCache.clear()
+    nightFactorsCache.set(key, (f = computeNightFactors(kind, night)))
+  }
+  return f
+}
+
+function computeNightFactors(kind: City['kind'], night: Ymd): { adj: number; reasons: Reason[] } {
+  const a = NIGHT_ADJ[kind]
   const next = addDays(night, 1)
   const offTonight = isOff(night)
   if (!isOff(next)) {
@@ -353,7 +377,7 @@ function eventsByNight(events: BigEvent[]): Map<Ymd, NightEvent[]> {
 export function estimateForecast(cityId: CityId, night: Ymd, events: BigEvent[]): DayForecast {
   const city = cityById(cityId)!
   const base = baseOccupancy(city, night)
-  const nf = nightFactors(city, night)
+  const nf = nightFactors(city.kind, night)
   const season = seasonFactors(city, night, base.month, base.annual)
   const own: number[] = []
   const near: number[] = []
